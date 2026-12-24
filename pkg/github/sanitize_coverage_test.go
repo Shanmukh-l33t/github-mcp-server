@@ -332,3 +332,10 @@ func Test_Discussion_SanitizesUserAuthoredText(t *testing.T) {
 		assert.Equal(t, sanitizedContentText, comment.Body)
 	})
 }
+
+// Test_MinimalIssue_TitlePreservesTagLikeText covers issue #4242 through the
+// issue_read converter path.
+func Test_MinimalIssue_TitlePreservesTagLikeText(t *testing.T) {
+	issue := convertToMinimalIssue(&github.Issue{Title: new("if x<y then fail")})
+	assert.Equal(t, "if x&lt;y then fail", issue.Title)
+}

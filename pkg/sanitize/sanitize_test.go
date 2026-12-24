@@ -873,3 +873,63 @@ func TestContentRemovesOnlyUnconditionalInvisibleCharacters(t *testing.T) {
 	require.Equal(t, "left right", Content("left\u200B right"))
 	require.Equal(t, "✈️ and 👩‍💻", Content("✈️ and 👩‍💻"))
 }
+
+// TestPlainTextPreservesTagLikeText covers issue #4242: text that only looks
+// like an HTML tag, such as generic type arguments or a comparison without a
+// closing bracket, must be kept escaped instead of being dropped.
+func TestPlainTextPreservesTagLikeText(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name:     "comparison without closing bracket",
+			input:    "if x<y then fail",
+			expected: "if x&lt;y then fail",
+		},
+		{
+			name:     "generic type argument",
+			input:    "Add Vec<String> support",
+			expected: "Add Vec&lt;String&gt; support",
+		},
+		{
+			name:     "comparison with closing bracket",
+			input:    "Crash when count<limit and offset>0",
+			expected: "Crash when count&lt;limit and offset&gt;0",
+		},
+		{
+			name:     "nested generic type arguments",
+			input:    "Map<String, List<int>> is not serialized",
+			expected: "Map&lt;String, List&lt;int&gt;&gt; is not serialized",
+		},
+		{
+			name:     "generic type argument inside backticks",
+			input:    "Fix `Option<T>` handling",
+			expected: "Fix `Option&lt;T&gt;` handling",
+		},
+		{
+			name:     "unknown custom element",
+			input:    "Wrap <custom-element> text",
+			expected: "Wrap &lt;custom-element&gt; text",
+		},
+		{
+			name:     "known block element is still stripped",
+			input:    "Support <details> blocks in comments",
+			expected: "Support  blocks in comments",
+		},
+		{
+			name:     "unterminated known tag is still stripped",
+			input:    "before <script",
+			expected: "before ",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := PlainText(tt.input)
+			require.Equal(t, tt.expected, result)
+			require.Equal(t, result, PlainText(result))
+		})
+	}
+}

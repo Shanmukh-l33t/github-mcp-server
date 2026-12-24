@@ -1,6 +1,7 @@
 package sanitize
 
 import (
+	"bytes"
 	stdhtml "html"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/microcosm-cc/bluemonday"
 	nethtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 var (
@@ -57,22 +59,69 @@ func PlainText(input string) string {
 	tokenizer := nethtml.NewTokenizer(strings.NewReader(filtered))
 	var marked strings.Builder
 	var text []string
+	addText := func(value string) {
+		marked.WriteString(plainTextMarker(len(text)))
+		text = append(text, neutralizePlainTextAngles(value))
+	}
+	// Raw tag bytes are text when the tag is not HTML, so decode entities the
+	// way the tokenizer does for ordinary text tokens.
+	addRawText := func(raw []byte) {
+		addText(nethtml.UnescapeString(string(raw)))
+	}
 	for {
 		tokenType := tokenizer.Next()
+		raw := tokenizer.Raw()
+		switch tokenType {
+		case nethtml.ErrorToken:
+			// An unterminated tag at EOF is returned on the error token. Drop
+			// it only when it names a known HTML element; otherwise it is
+			// literal text such as "x<y then fail".
+			if len(raw) > 0 && !isKnownTagBytes(raw) {
+				addRawText(raw)
+			}
+		case nethtml.TextToken:
+			addText(tokenizer.Token().Data)
+		case nethtml.StartTagToken, nethtml.EndTagToken, nethtml.SelfClosingTagToken:
+			// A tag the HTML parser does not recognize is text, not markup.
+			if tokenizer.Token().DataAtom == 0 {
+				addRawText(raw)
+			} else {
+				marked.Write(raw)
+			}
+		default:
+			marked.Write(raw)
+		}
 		if tokenType == nethtml.ErrorToken {
 			break
 		}
-		if tokenType == nethtml.TextToken {
-			marker := plainTextMarker(len(text))
-			marked.WriteString(marker)
-			text = append(text, neutralizePlainTextAngles(tokenizer.Token().Data))
-			continue
-		}
-		marked.Write(tokenizer.Raw())
 	}
 
 	sanitized := restorePlainText(getPlainTextPolicy().Sanitize(marked.String()), text)
 	return FilterCodeFenceMetadata(FilterInvisibleCharacters(sanitized))
+}
+
+// isKnownTagBytes reports whether raw, the unterminated tag bytes returned by
+// the HTML tokenizer at EOF, names a recognized HTML element.
+func isKnownTagBytes(raw []byte) bool {
+	if len(raw) < 2 || raw[0] != '<' {
+		return false
+	}
+	name := raw[1:]
+	if name[0] == '/' {
+		name = name[1:]
+	}
+	end := 0
+	for end < len(name) && isTagNameByte(name[end]) {
+		end++
+	}
+	if end == 0 {
+		return false
+	}
+	return atom.Lookup(bytes.ToLower(name[:end])) != 0
+}
+
+func isTagNameByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-'
 }
 
 const plainTextMarkerPrefix = "githubmcpplaintexttoken"
